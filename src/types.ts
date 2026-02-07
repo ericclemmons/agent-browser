@@ -30,6 +30,7 @@ export interface LaunchCommand extends BaseCommand {
   provider?: string;
   ignoreHTTPSErrors?: boolean;
   allowFileAccess?: boolean; // Enable file:// URL access and cross-origin file requests
+  autoConnect?: boolean; // Auto-discover and connect to an existing Chrome instance
 }
 
 export interface NavigateCommand extends BaseCommand {

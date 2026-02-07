@@ -9,6 +9,7 @@ pub struct Flags {
     pub headers: Option<String>,
     pub executable_path: Option<String>,
     pub cdp: Option<String>,
+    pub auto_connect: bool,
     pub extensions: Vec<String>,
     pub profile: Option<String>,
     pub state: Option<String>,
@@ -54,6 +55,7 @@ pub fn parse_flags(args: &[String]) -> Flags {
         headers: None,
         executable_path: env::var("AGENT_BROWSER_EXECUTABLE_PATH").ok(),
         cdp: None,
+        auto_connect: env::var("AGENT_BROWSER_AUTO_CONNECT").ok().map_or(false, |v| v == "1"),
         extensions: extensions_env,
         profile: env::var("AGENT_BROWSER_PROFILE").ok(),
         state: env::var("AGENT_BROWSER_STATE").ok(),
@@ -116,6 +118,7 @@ pub fn parse_flags(args: &[String]) -> Flags {
                     i += 1;
                 }
             }
+            "--auto-connect" | "--autoConnect" => flags.auto_connect = true,
             "--profile" => {
                 if let Some(s) = args.get(i + 1) {
                     flags.profile = Some(s.clone());
@@ -194,6 +197,8 @@ pub fn clean_args(args: &[String]) -> Vec<String> {
         "--debug",
         "--ignore-https-errors",
         "--allow-file-access",
+        "--auto-connect",
+        "--autoConnect",
     ];
     // Global flags that take a value (need to skip the next arg too)
     const GLOBAL_FLAGS_WITH_VALUE: &[&str] = &[

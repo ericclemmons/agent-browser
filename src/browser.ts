@@ -16,7 +16,7 @@ import {
 } from 'playwright-core';
 import path from 'node:path';
 import os from 'node:os';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, readFileSync, readdirSync } from 'node:fs';
 import type { LaunchCommand } from './types.js';
 import { type RefMap, type EnhancedSnapshot, getEnhancedSnapshot, parseRef } from './snapshot.js';
 
@@ -61,6 +61,109 @@ interface ConsoleMessage {
 interface PageError {
   message: string;
   timestamp: number;
+}
+
+/**
+ * Get the default Chrome user data directories for each platform.
+ */
+function getChromeUserDataDirs(): string[] {
+  const home = os.homedir();
+  const platform = os.platform();
+
+  if (platform === 'darwin') {
+    return [
+      path.join(home, 'Library', 'Application Support', 'Google', 'Chrome'),
+      path.join(home, 'Library', 'Application Support', 'Google', 'Chrome Canary'),
+      path.join(home, 'Library', 'Application Support', 'Chromium'),
+    ];
+  } else if (platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+    return [
+      path.join(localAppData, 'Google', 'Chrome', 'User Data'),
+      path.join(localAppData, 'Google', 'Chrome SxS', 'User Data'),
+      path.join(localAppData, 'Chromium', 'User Data'),
+    ];
+  } else {
+    // Linux
+    return [
+      path.join(home, '.config', 'google-chrome'),
+      path.join(home, '.config', 'google-chrome-unstable'),
+      path.join(home, '.config', 'chromium'),
+    ];
+  }
+}
+
+/**
+ * Try to read the DevToolsActivePort file from a Chrome user data directory.
+ * Chrome writes this file when --remote-debugging-port=0 (or any port) is used.
+ * Format: first line is the port number, second line is the browser path.
+ */
+function readDevToolsActivePort(userDataDir: string): number | null {
+  const filePath = path.join(userDataDir, 'DevToolsActivePort');
+  try {
+    if (!existsSync(filePath)) return null;
+    const content = readFileSync(filePath, 'utf8').trim();
+    const lines = content.split('\n');
+    if (lines.length >= 1) {
+      const port = parseInt(lines[0].trim(), 10);
+      if (port > 0 && port <= 65535) return port;
+    }
+  } catch {
+    // File might be locked or unreadable
+  }
+  return null;
+}
+
+/**
+ * Probe a localhost port for a Chrome DevTools Protocol endpoint.
+ * Returns true if the port responds with valid CDP version info.
+ */
+async function probeCDPPort(port: number, timeoutMs: number = 2000): Promise<boolean> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const response = await fetch(`http://localhost:${port}/json/version`, {
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!response.ok) return false;
+    const data = (await response.json()) as Record<string, unknown>;
+    // Valid CDP endpoints return a JSON object with a "webSocketDebuggerUrl" field
+    return typeof data === 'object' && data !== null && 'webSocketDebuggerUrl' in data;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Auto-discover a running Chrome instance with remote debugging enabled.
+ *
+ * Discovery strategy (in order):
+ * 1. Check DevToolsActivePort files in standard Chrome user data directories
+ * 2. Probe well-known debugging ports (9222, 9229, 9333)
+ *
+ * Returns the CDP port number if found, or null if no running Chrome is discovered.
+ */
+export async function discoverChrome(): Promise<number | null> {
+  // Strategy 1: Check DevToolsActivePort files
+  const userDataDirs = getChromeUserDataDirs();
+  for (const dir of userDataDirs) {
+    const port = readDevToolsActivePort(dir);
+    if (port !== null) {
+      // Verify the port is actually responsive
+      const alive = await probeCDPPort(port);
+      if (alive) return port;
+    }
+  }
+
+  // Strategy 2: Probe well-known ports
+  const commonPorts = [9222, 9229, 9333];
+  for (const port of commonPorts) {
+    const alive = await probeCDPPort(port);
+    if (alive) return port;
+  }
+
+  return null;
 }
 
 /**
@@ -1018,10 +1121,26 @@ export class BrowserManager {
    */
   async launch(options: LaunchCommand): Promise<void> {
     // Determine CDP endpoint: prefer cdpUrl over cdpPort for flexibility
-    const cdpEndpoint = options.cdpUrl ?? (options.cdpPort ? String(options.cdpPort) : undefined);
+    let cdpEndpoint = options.cdpUrl ?? (options.cdpPort ? String(options.cdpPort) : undefined);
     const hasExtensions = !!options.extensions?.length;
     const hasProfile = !!options.profile;
     const hasStorageState = !!options.storageState;
+
+    // Auto-discover Chrome if autoConnect is enabled and no explicit CDP endpoint
+    if (options.autoConnect && !cdpEndpoint) {
+      const discoveredPort = await discoverChrome();
+      if (discoveredPort !== null) {
+        cdpEndpoint = String(discoveredPort);
+      } else {
+        throw new Error(
+          'Auto-connect failed: no running Chrome instance found.\n' +
+            'Make sure Chrome is running with remote debugging enabled:\n' +
+            '  google-chrome --remote-debugging-port=9222\n' +
+            'Or on macOS:\n' +
+            '  /Applications/Google\\ Chrome.app/Contents/MacOS/Google\\ Chrome --remote-debugging-port=9222'
+        );
+      }
+    }
 
     if (hasExtensions && cdpEndpoint) {
       throw new Error('Extensions cannot be used with CDP connection');

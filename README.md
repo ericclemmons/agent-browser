@@ -345,6 +345,7 @@ The `-C` flag is useful for modern web apps that use custom clickable elements (
 | `--exact` | Exact text match |
 | `--headed` | Show browser window (not headless) |
 | `--cdp <port>` | Connect via Chrome DevTools Protocol |
+| `--auto-connect` | Auto-discover and connect to a running Chrome instance |
 | `--ignore-https-errors` | Ignore HTTPS certificate errors (useful for self-signed certs) |
 | `--allow-file-access` | Allow file:// URLs to access local files (Chromium only) |
 | `--debug` | Debug output |
@@ -554,6 +555,58 @@ This enables control of:
 - Chrome/Chromium instances with remote debugging
 - WebView2 applications
 - Any browser exposing a CDP endpoint
+
+## Auto-Connect
+
+Automatically discover and connect to a running Chrome instance instead of launching a new Playwright-managed Chromium. This is useful when you want to reuse your existing Chrome browser with all its extensions, profiles, and logged-in sessions.
+
+```bash
+# Step 1: Start Chrome with remote debugging enabled
+google-chrome --remote-debugging-port=9222
+
+# On macOS:
+/Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome --remote-debugging-port=9222
+```
+
+```bash
+# Step 2: Use --auto-connect to discover and connect
+agent-browser --auto-connect snapshot
+agent-browser --auto-connect open example.com
+```
+
+Or set the environment variable for persistent use:
+
+```bash
+export AGENT_BROWSER_AUTO_CONNECT=1
+agent-browser snapshot
+```
+
+### How it works
+
+Auto-connect discovers running Chrome instances using two strategies:
+
+1. **DevToolsActivePort file** - Checks Chrome's standard user data directories for the `DevToolsActivePort` file that Chrome writes when remote debugging is enabled
+2. **Port scanning** - Probes well-known debugging ports (9222, 9229, 9333) for a valid CDP endpoint
+
+### MCP Server Configuration
+
+To use auto-connect with an MCP server (similar to [chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp)):
+
+```json
+{
+  "mcpServers": {
+    "agent-browser": {
+      "command": "npx",
+      "args": ["agent-browser@latest"],
+      "env": {
+        "AGENT_BROWSER_AUTO_CONNECT": "1"
+      }
+    }
+  }
+}
+```
+
+This configuration automatically connects to your running Chrome, allowing AI agents to interact with your real browser session.
 
 ## Streaming (Browser Preview)
 

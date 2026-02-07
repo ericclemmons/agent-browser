@@ -1419,6 +1419,7 @@ mod tests {
             executable_path: None,
             extensions: Vec::new(),
             cdp: None,
+            auto_connect: false,
             profile: None,
             state: None,
             proxy: None,
